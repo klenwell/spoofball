@@ -11,6 +11,11 @@ import {
   emptyTeamStats,
   finishedMatches,
   matchesPlayed,
+  retireSpoofs,
+  retiredSpoofs,
+  RETIRED_MARK,
+  RETIRED_NAME,
+  type SpoofTotals,
   type TeamStats,
 } from './stats';
 
@@ -267,6 +272,113 @@ describe('addMatch', () => {
       expect(spoofs.reduce((a, s) => a + s.scrums, 0)).toBe(9);
       expect(spoofs.reduce((a, s) => a + s.points, 0)).toBe(record.score.home);
       expect(stats.opponents.Embers).toBeDefined();
+    });
+  });
+});
+
+describe('retiring spoofs (#100)', () => {
+  const LATER = '2026-11-28';
+  /** A team of the ids given, as `retiredSpoofs` sees it. */
+  const team = (...ids: string[]) => ({ spoofs: ids.map((id) => ({ id })) });
+  const leaving = (id: string, name = `Old ${id}`) => ({ id, name, mark: 'heart' as const });
+
+  it('keeps a retired spoof’s totals, with its name and mark as it left and the day', () => {
+    const stats = afterMatches(aMatchRecord());
+    const before = stats.spoofs.a;
+
+    const after = retireSpoofs(stats, [leaving('a')], LATER);
+
+    expect(after.spoofs.a).toEqual({
+      ...before,
+      name: 'Old a',
+      mark: 'heart',
+      retired: { date: LATER, order: 1 },
+    });
+    expect({ ...after, spoofs: stats.spoofs }).toEqual(stats);
+  });
+
+  it('orders each retirement after the last, so the newest is listed first', () => {
+    let stats = afterMatches(aMatchRecord());
+    stats = retireSpoofs(stats, [leaving('b')], DAY);
+    stats = retireSpoofs(stats, [leaving('a')], DAY);
+
+    expect(stats.spoofs.b?.retired?.order).toBe(1);
+    expect(stats.spoofs.a?.retired?.order).toBe(2);
+    expect(retiredSpoofs(stats, team('c', 'd')).map((r) => r.id)).toEqual(['a', 'b']);
+  });
+
+  it('lists a whole team retired at once (a re-draft) in the order given', () => {
+    const stats = retireSpoofs(afterMatches(aMatchRecord()), [leaving('c')], DAY);
+
+    const after = retireSpoofs(stats, [leaving('b'), leaving('a')], LATER);
+
+    expect(retiredSpoofs(after, team('d')).map((r) => r.id)).toEqual(['b', 'a', 'c']);
+  });
+
+  it('leaves out a spoof that never played, and one already retired', () => {
+    const stats = retireSpoofs(afterMatches(aMatchRecord()), [leaving('a')], DAY);
+
+    const after = retireSpoofs(stats, [leaving('a', 'Again'), leaving('z')], LATER);
+
+    expect(after.spoofs).toEqual(stats.spoofs);
+  });
+
+  describe('retiredSpoofs', () => {
+    it('is empty with no totals, and while every spoof is on the team', () => {
+      expect(retiredSpoofs(emptyTeamStats(DAY), team('a'))).toEqual([]);
+      const stats = afterMatches(aMatchRecord());
+      expect(retiredSpoofs(stats, team(...Object.keys(stats.spoofs)))).toEqual([]);
+    });
+
+    it('gives each its totals, its name and mark, and its retirement', () => {
+      const stats = retireSpoofs(afterMatches(aMatchRecord()), [leaving('a')], DAY);
+
+      expect(retiredSpoofs(stats, team('b', 'c', 'd'))).toEqual([
+        {
+          id: 'a',
+          name: 'Old a',
+          mark: 'heart',
+          totals: stats.spoofs.a,
+          retired: { date: DAY, order: 1 },
+        },
+      ]);
+    });
+
+    it('lists a spoof that left with no retirement saved last, named from its totals', () => {
+      const stats = retireSpoofs(afterMatches(aMatchRecord()), [leaving('a')], DAY);
+
+      const retired = retiredSpoofs(stats, team('c', 'd'));
+
+      expect(retired.map((r) => [r.id, r.name, r.mark, r.retired])).toEqual([
+        ['a', 'Old a', 'heart', { date: DAY, order: 1 }],
+        // Totals from aMatchRecord's lines: a name, but no mark.
+        ['b', 'Spoof b', RETIRED_MARK, null],
+      ]);
+    });
+
+    it('names a spoof with no saved name from the log, or else as a retired spoof', () => {
+      const stats = afterMatches(aMatchRecord());
+      /** Its totals as saved before #106, with no name. */
+      const nameless = (id: string): SpoofTotals => {
+        const totals = stats.spoofs[id];
+        if (!totals) throw new Error('setup');
+        return Object.fromEntries(
+          Object.entries(totals).filter(([key]) => key !== 'name'),
+        ) as unknown as SpoofTotals;
+      };
+      const old: TeamStats = {
+        ...stats,
+        spoofs: { ...stats.spoofs, a: nameless('a'), b: nameless('b') },
+        // The log no longer holds b.
+        log: stats.log.map((m) => ({ ...m, spoofs: m.spoofs.filter((s) => s.id !== 'b') })),
+      };
+
+      const names = retiredSpoofs(old, team('c', 'd')).map((r) => [r.id, r.name]);
+
+      expect(names).toEqual([
+        ['a', 'Spoof a'],
+        ['b', RETIRED_NAME],
+      ]);
     });
   });
 });

@@ -237,7 +237,7 @@ export function mountAppShell(root: HTMLElement): void {
 
   /** Swaps a prospect in for a spoof (#110), with the team, the prospects and the stats in one save. */
   function swapIn(prospectId: string, spoofId: string): SwapResult {
-    const swapped = swapInProspect(store, prospectId, spoofId);
+    const swapped = swapInProspect(store, prospectId, spoofId, today());
     if (swapped.ok) putInPlay(swapped.team);
     return swapped;
   }

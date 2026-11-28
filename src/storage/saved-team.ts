@@ -7,9 +7,11 @@ import {
   LOG_LENGTH,
   addMatch,
   emptyTeamStats,
+  retireSpoofs,
   type LoggedMatch,
   type Result,
   type Results,
+  type Retirement,
   type SpoofTotals,
   type TeamStats,
 } from '../game/stats';
@@ -390,18 +392,21 @@ export type SwapResult =
 /**
  * Swaps a prospect in for a spoof (#110): the prospect takes the spoof's
  * place, the slate is cleaned (`draftProspect`, #107), and the replaced
- * spoof's totals keep the name and mark it had when it left, for #100. The
- * team, the roster and the stats are saved in one write, so a failed save
- * leaves all three as they were. Only between matches.
+ * spoof retires on `date` (`YYYY-MM-DD`): its totals keep the name and mark
+ * it had when it left (#100). The team, the roster and the stats are saved
+ * in one write, so a failed save leaves all three as they were. Only between
+ * matches.
  */
 export function swapInProspect(
   store: KeyValueStore | null,
   prospectId: string,
   spoofId: string,
+  date: string,
 ): SwapResult {
   const loaded = loadTeam(store);
   if (!loaded.ok) return loaded;
   if (!store) return { ok: false, problem: 'unavailable' };
+  if (!isDay(date)) return { ok: false, problem: 'invalid' };
   if (hasMatchInProgress(store)) return { ok: false, problem: 'match-in-progress' };
   const roster = loadRoster(store);
   if (!roster.ok) return roster;
@@ -413,19 +418,11 @@ export function swapInProspect(
   if (draft) saved.draft = savedDraft(draft);
   keepTeamParts(savedData(store), saved, ['roster']);
   saved.roster = savedRoster(drafted.roster);
-  // The replaced spoof's line keeps its name and mark as it leaves (#100).
+  // The replaced spoof retires, keeping its line (#100). Stats that can't be
+  // read are left as they were.
   const stats = loadStats(store);
   const leaving = loaded.team.spoofs.find((s) => s.id === spoofId);
-  const totals = stats.ok ? stats.stats.spoofs[spoofId] : undefined;
-  if (stats.ok && leaving && totals) {
-    saved.stats = {
-      ...stats.stats,
-      spoofs: {
-        ...stats.stats.spoofs,
-        [spoofId]: { ...totals, name: leaving.name, mark: leaving.mark },
-      },
-    };
-  }
+  if (stats.ok && leaving) saved.stats = retireSpoofs(stats.stats, [leaving], date);
   const written = write(store, saved);
   return written.ok ? { ok: true, team: drafted.team, roster: drafted.roster } : written;
 }
@@ -865,6 +862,9 @@ function spoofTotalsFrom(data: unknown): SpoofTotals | null {
   const { name, mark } = data;
   if (name !== undefined && typeof name !== 'string') return null;
   if (mark !== undefined && !isMarkName(mark)) return null;
+  // Since #100: when it retired.
+  const retired = data.retired === undefined ? undefined : retirementFrom(data.retired);
+  if (retired === null) return null;
   return {
     matches,
     scrums,
@@ -873,7 +873,17 @@ function spoofTotalsFrom(data: unknown): SpoofTotals | null {
     behavior,
     ...(name === undefined ? {} : { name }),
     ...(mark === undefined ? {} : { mark }),
+    ...(retired === undefined ? {} : { retired }),
   };
+}
+
+/** A retirement (#100) from saved data: a day, and an order from 1. Null otherwise. */
+function retirementFrom(data: unknown): Retirement | null {
+  if (!isObject(data)) return null;
+  const { date, order } = data;
+  return isDay(date) && typeof order === 'number' && Number.isInteger(order) && order >= 1
+    ? { date, order }
+    : null;
 }
 
 /** Behavior stats from saved data, or null unless every one is a count. */

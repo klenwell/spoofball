@@ -40,6 +40,36 @@ export function drawWarmUpCell(
   mark: MarkName,
   kit: Kit,
 ): void {
+  const scale = drawCellCourt(ctx, size);
+  drawSpoofDisc(ctx, {
+    x: size / 2 + warmUp.position.x * scale,
+    y: size / 2 + warmUp.position.y * scale,
+    radius: warmUp.spoof.radius * scale,
+    mark,
+    kit,
+  });
+}
+
+/** A still spoof's radius, in court units: the middle of a spoof's 10 to 24, so it hints at no size. */
+const STILL_RADIUS = 17;
+
+/**
+ * A retired spoof's cell (#100): its white court, and the spoof wearing
+ * `mark`, standing still in the middle. Its skills aren't saved, so it
+ * can't warm up, and its size is the middle one.
+ */
+export function drawStillCell(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  mark: MarkName,
+  kit: Kit,
+): void {
+  const scale = drawCellCourt(ctx, size);
+  drawSpoofDisc(ctx, { x: size / 2, y: size / 2, radius: STILL_RADIUS * scale, mark, kit });
+}
+
+/** Clears a cell, `size` pixels square, and draws its white court; gives the court's scale. */
+function drawCellCourt(ctx: CanvasRenderingContext2D, size: number): number {
   const scale = size / (2 * courtRadius(WARM_UP_CELL) + 4);
   ctx.clearRect(0, 0, size, size);
   ctx.save();
@@ -52,11 +82,5 @@ export function drawWarmUpCell(
   ctx.strokeStyle = palette.courtEdge;
   ctx.stroke();
   ctx.restore();
-  drawSpoofDisc(ctx, {
-    x: size / 2 + warmUp.position.x * scale,
-    y: size / 2 + warmUp.position.y * scale,
-    radius: warmUp.spoof.radius * scale,
-    mark,
-    kit,
-  });
+  return scale;
 }

@@ -1,7 +1,8 @@
 import { kit } from '../design/kits';
 import { LEAGUE } from '../game/league';
 import { leagueStandings } from '../game/standings';
-import type { LoggedMatch, TeamStats } from '../game/stats';
+import type { MarkName } from '../game/spoof-types';
+import { retiredSpoofs, type LoggedMatch, type SpoofTotals, type TeamStats } from '../game/stats';
 import type { Team } from '../game/teams';
 import { STORAGE_PROBLEM_TEXT, type StatsResult } from '../storage/saved-team';
 import type { Panel } from './app-shell';
@@ -23,7 +24,7 @@ import {
   standingsRecordText,
   type SpoofLineText,
 } from './stats-text';
-import { markDisc, spoofLabel } from './spoof-label';
+import { markDisc, retiredLabel, spoofLabel } from './spoof-label';
 import { hashFor } from './tabs';
 
 /**
@@ -139,9 +140,11 @@ const SPOOF_COLUMNS: readonly {
 ];
 
 /**
- * A line for each of your spoofs (#92), in team order, after wireframe 2.
- * Outcomes only: the totals are by spoof id, so a renamed spoof keeps its
- * line, under its name now.
+ * A line for each of your spoofs (#92), in team order, after wireframe 2,
+ * then your retired spoofs (#100) under a Retired heading, most recently
+ * retired first, their discs faded. Outcomes only: the totals are by spoof
+ * id, so a renamed spoof keeps its line, under its name now. Each name opens
+ * the spoof's card in the Pharm (#109), read-only for a retired spoof.
  */
 function spoofLines(team: Team, stats: TeamStats): HTMLElement {
   const section = el('section', 'spoof-lines');
@@ -160,26 +163,48 @@ function spoofLines(team: Team, stats: TeamStats): HTMLElement {
     th.append(short, el('span', 'visually-hidden', column.full));
     head.append(th);
   }
-  table.append(el('thead'), el('tbody'));
-  table.tHead?.append(head);
-  const body = table.tBodies[0];
+  const thead = el('thead');
+  thead.append(head);
+  const body = el('tbody');
+  table.append(thead, body);
   const disc = kit(team.color, 'home');
-  for (const spoof of team.spoofs) {
-    const row = el('tr');
+
+  /** A spoof's row: its disc and its name, which opens its card, then its numbers. */
+  function row(id: string, mark: MarkName, label: HTMLElement, totals: SpoofTotals | undefined) {
+    const tr = el('tr');
     const name = el('th', 'spoof-lines-name');
     name.scope = 'row';
     const who = el('span', 'spoof-lines-who');
-    // Its name opens its card in the Pharm (#109, the Stats wireframe).
     const card = el('a', 'spoof-lines-link');
-    card.href = cardHash(spoof.id);
-    card.append(spoofLabel(spoof));
-    who.append(markDisc(spoof.mark, disc, 18, 7), card);
+    card.href = cardHash(id);
+    card.append(label);
+    who.append(markDisc(mark, disc, 18, 7), card);
     name.append(who);
-    row.append(name);
-    const line = spoofLineText(stats.spoofs[spoof.id]);
-    for (const column of SPOOF_COLUMNS) row.append(el('td', undefined, line[column.key]));
-    body?.append(row);
+    tr.append(name);
+    const line = spoofLineText(totals);
+    for (const column of SPOOF_COLUMNS) tr.append(el('td', undefined, line[column.key]));
+    return tr;
   }
+
+  for (const spoof of team.spoofs) {
+    body.append(row(spoof.id, spoof.mark, spoofLabel(spoof), stats.spoofs[spoof.id]));
+  }
+
+  const retired = retiredSpoofs(stats, team);
+  if (retired.length > 0) {
+    const group = el('tbody', 'spoof-lines-retired');
+    const headingRow = el('tr', 'spoof-lines-group');
+    const heading = el('th', undefined, 'Retired');
+    heading.scope = 'rowgroup';
+    heading.colSpan = SPOOF_COLUMNS.length + 1;
+    headingRow.append(heading);
+    group.append(headingRow);
+    for (const spoof of retired) {
+      group.append(row(spoof.id, spoof.mark, retiredLabel(spoof.name), spoof.totals));
+    }
+    table.append(group);
+  }
+
   section.append(
     table,
     el(
