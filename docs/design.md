@@ -117,7 +117,7 @@ On desktop, the arena sits in the center with the scoreboard above it.
 ![Pharm wireframes](design/wireframe-pharm.svg)
 
 1. **Roster:** your team and its record, then 5 rows, each with a moving spoof and its outcomes. "Re-draft the team" runs a full combine (#111).
-2. **Spoof card:** the spoof warming up in its cell, its outcomes, then "Scout: run drills" and "Replace this spoof".
+2. **Spoof card:** the spoof warming up in its cell, its outcomes, then "Scout: run drills" (built as "Run Drills", #112) and "Replace this spoof".
 3. **Replace:** 3 prospects, for one draft pick. Tap a cell for drills, then pick one and swap it in. Your picks show as 3 dots.
 
 ### Stats
@@ -237,12 +237,13 @@ The owner settled these while reviewing the wireframes on #20. Each epic still r
   - **You draft only with 3,** between matches: one of the 3 replaces a spoof, and the slate is cleaned. The others go, and the team is back to 0.
   - **Prospects come from the team's level** (the owner, #105; the rules in `src/game/pharm.ts`, #107):
     - **Most fall between its weakest and strongest spoof** by raw skill total, with a soft middle (the mean of two even draws).
-    - **About 4% are outliers,** half above the best and half below the worst, by up to 15% of that edge.
+    - **About 4% are outliers,** half above the best and half below the worst, by up to 10% of that edge (the owner, 2026-11-28, #112 review; 15% before).
     - **A tight range widens downward,** to at least 10% of the team's average spoof. It never widens upward: an early version did, and in the balance check every draft lifted the top a little, until teams reached the ceiling.
     - **A hard ceiling on the team's total skill:** 60 a skill on average, 3,300 for a team (the owner, 2026-11-27). A prospect never has more than would bring the team to the ceiling in place of its weakest spoof, so no swap can go over it. Near the ceiling, the range is pulled down toward the weakest spoof, and outliers go only below. No combine draft comes near it: a pool's 5 strongest candidates stay under it.
     - **Types:** a prospect's type keeps the team, in place of any spoof, to 1 royal (king or queen) and 2 of each face type (rook, bishop, knight), as in the prototype. Within that, types follow the combine's odds.
     - **Seeded** from the team's roster seed and the prospect's number, so the same team draws the same prospects.
-    - **The balance check** (`pharm-balance.test.ts`): 40 drafted teams lose 60 matches each, drafting at every 3rd loss. With a scout who always takes the strongest prospect, the weakest spoof rises from 474 to 588 on average, and the team from 2,609 to 3,020. Most of that comes in the first 30 losses. The best spoof rises only through outliers, from 577 to 625; with outliers off, it never rises.
+    - **The balance check** (`pharm-balance.test.ts`): 40 drafted teams lose 60 matches each, drafting at every 3rd loss. With a scout who always takes the strongest prospect, the weakest spoof rises from 474 to 583 on average, and the team from 2,609 to 2,976. Most of that comes in the first 30 losses. The best spoof rises only through outliers, from 577 to 610; with outliers off, it never rises.
+    - **Settled in the #112 review** (the owner, 2026-11-28): 4% outliers, up to 10% beyond the range, a minimum half-width of 5% of the team's average spoof, and the soft middle.
 - **The roster** (#108, wireframe 1): the Pharm tab shows the team, its record, and its draft picks as 3 marks, filled for each held ("Draft picks ● ● ○ · draft at 3", then "ready to draft"). Below is a row for each spoof, moving in its own cell as in the combine, with its mark, name, matches and points per scrum.
   - **The rows' order is the bench order** in the next match, seat 1 first, and the order of the Stats tab's spoof lines (the owner, #105). Drag a row by its handle, or use its ▲ and ▼ buttons, which work by keyboard and screen reader too. Each change is saved at once. Only the handle takes a touch, so the rest of a row still scrolls the page on a phone.
   - **Not during a match:** from the first scrum until the match ends, the order is locked, and the roster says why.

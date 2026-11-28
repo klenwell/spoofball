@@ -45,7 +45,8 @@ export interface ProspectTuning {
 
 export const DEFAULT_PROSPECT_TUNING: ProspectTuning = {
   outlierRate: 0.04,
-  outlierReach: 0.15,
+  // Up to 10% (the owner, 2026-11-28, #112 review); 15% before.
+  outlierReach: 0.1,
   minHalfWidth: 0.05,
 };
 
