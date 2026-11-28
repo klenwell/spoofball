@@ -467,7 +467,8 @@ export type FinishRedraftResult =
  * so no new prospect's id repeats a retired one's. The new spoofs get ids
  * no saved spoof has used (`withUnusedIds`). It all goes in one write, which
  * ends the draft. Stats or prospects that can't be read are left as they
- * were. Refused during a match, and with no re-draft in progress.
+ * were; their ids can't be avoided then, a known edge (#123 review). Refused
+ * during a match, and with no re-draft in progress.
  */
 export function finishRedraft(
   store: KeyValueStore | null,
