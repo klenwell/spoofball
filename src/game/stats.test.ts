@@ -356,8 +356,12 @@ describe('retiring spoofs (#100)', () => {
       ]);
     });
 
-    it('names a spoof with no saved name from the log, or else as a retired spoof', () => {
-      const stats = afterMatches(aMatchRecord());
+    it('names a spoof with no saved name from its newest match in the log, or else as a retired spoof', () => {
+      // Renamed before the newer match (#122 review): its newest name is the one to show.
+      const renamed = aMatchRecord().spoofs.map((s) =>
+        s.id === 'a' ? { ...s, name: 'New a' } : s,
+      );
+      const stats = afterMatches(aMatchRecord(), aMatchRecord({ spoofs: renamed }));
       /** Its totals as saved before #106, with no name. */
       const nameless = (id: string): SpoofTotals => {
         const totals = stats.spoofs[id];
@@ -376,7 +380,7 @@ describe('retiring spoofs (#100)', () => {
       const names = retiredSpoofs(old, team('c', 'd')).map((r) => [r.id, r.name]);
 
       expect(names).toEqual([
-        ['a', 'Spoof a'],
+        ['a', 'New a'],
         ['b', RETIRED_NAME],
       ]);
     });
