@@ -16,7 +16,9 @@ import {
   prospectRange,
   prospectTypes,
   teamSkillTotal,
+  withUnusedIds,
 } from './pharm';
+import { SPOOFS } from './preset-teams';
 import { createRandom } from './random';
 import { emptyRoster, rosterProblems, type Roster } from './roster';
 import { skillTotal } from './skills';
@@ -436,5 +438,36 @@ describe('canReplace (#110)', () => {
 
     // The king can't replace a pawn (t4), but the other two prospects can.
     expect(canReplace(MIXED, mixed, 't4')).toBe(true);
+  });
+});
+
+describe('withUnusedIds (#111)', () => {
+  /** The Spoofs, with these ids. */
+  const team = (...ids: string[]): Team => ({
+    ...SPOOFS,
+    spoofs: SPOOFS.spoofs.map((s, i) => ({ ...s, id: ids[i] ?? s.id })),
+  });
+
+  it('leaves a team whose ids are all unused as it is', () => {
+    const before = team('p1', 'p2', 'p3', 'p4', 'p5');
+    expect(withUnusedIds(before, new Set(['p6', 'x1']))).toEqual(before);
+  });
+
+  it('gives a spoof whose id is taken the next free round number', () => {
+    const before = team('p1', 'p2', 'p3', 'p4', 'p5');
+
+    const after = withUnusedIds(before, new Set(['p2', 'p3', 'p3r2']));
+
+    expect(after.spoofs.map((s) => s.id)).toEqual(['p1', 'p2r2', 'p3r3', 'p4', 'p5']);
+    expect(after.spoofs.map((s) => s.name)).toEqual(before.spoofs.map((s) => s.name));
+    expect(teamProblems(after)).toEqual([]);
+  });
+
+  it('never gives two spoofs the same id', () => {
+    const after = withUnusedIds(team('p1', 'p1r2', 'p3', 'p4', 'p5'), new Set(['p1']));
+
+    const ids = after.spoofs.map((s) => s.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.some((id) => id === 'p1')).toBe(false);
   });
 });

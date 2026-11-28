@@ -16,12 +16,11 @@ import {
 import { markNames, shownType, type MarkName } from '../game/spoof-types';
 import { MAX_SPOOF_NAME_LENGTH, SPOOFS_PER_TEAM, type Team } from '../game/teams';
 import { startWarmUp, stepWarmUp, warmUpSeed, type WarmUp } from '../game/warm-up';
-import { STORAGE_PROBLEM_TEXT, type SaveResult } from '../storage/saved-team';
+import { STORAGE_PROBLEM_TEXT, type RedraftProblem, type SaveResult } from '../storage/saved-team';
 import type { Panel } from './app-shell';
 import { el } from './dom';
 import { createDrillCourt, type DraftState } from './drill-court';
 import { replaceDialog } from './replace-dialog';
-import { NEW_TEAM_HASH } from './routes';
 import { drawSpoofDisc } from './spoof-disc';
 import { MARK_LABELS } from './spoof-label';
 import {
@@ -45,16 +44,27 @@ import {
  * Every change is saved as it happens (`onChange`), so a reload brings back
  * the same pool and picks. No skills or formula show: only names, types (by
  * the mark) and prices.
+ *
+ * A re-draft (#111) runs the same combine for your saved team. You were
+ * warned before it began, so **Done** asks nothing more. **Back** goes to
+ * the Pharm roster, and the re-draft waits there.
  */
+
+/** How finishing went: the team as saved, or why it wasn't. */
+export type FinishResult =
+  | { readonly ok: true; readonly team: Team }
+  | { readonly ok: false; readonly problem: RedraftProblem };
 
 export interface CombineOptions {
   readonly draft: Draft;
-  /** The team saved now, which the drafted team replaces. */
+  /** The team saved now, which the drafted team replaces: asked about at Done. Null for a re-draft. */
   readonly savedTeam: Team | null;
+  /** Where Back goes: the create screen for a new team, the roster for a re-draft. */
+  readonly backHref: string;
   /** Keeps the draft as it changes; says whether it was saved. */
   readonly onChange: (draft: Draft) => SaveResult;
-  /** Saves the finished team, ending the draft; says whether it was saved. */
-  readonly onFinish: (team: Team) => SaveResult;
+  /** Saves the finished team, ending the draft; gives the team as saved, or why it wasn't. */
+  readonly onFinish: (team: Team) => FinishResult;
   /** Plays the finished team. */
   readonly onPlay: (team: Team, saved: boolean) => void;
 }
@@ -71,6 +81,18 @@ const RENAME_PROBLEM_TEXT: Readonly<Record<RenameProblem, string>> = {
   long: `A name can be up to ${String(MAX_SPOOF_NAME_LENGTH)} characters.`,
   taken: 'Another spoof in the combine has that name.',
 };
+
+/** Why a draft couldn't be finished: a new team's can't be saved, or a re-draft's (#111) can't be finished. */
+const FINISH_PROBLEM_TEXT: Readonly<Record<RedraftProblem, string>> = {
+  ...STORAGE_PROBLEM_TEXT,
+  'match-in-progress':
+    'A match is in progress. Finish it, then come back here to finish your re-draft.',
+  'draft-in-progress': 'Another draft is in progress.',
+  'no-redraft': "This re-draft isn't in progress any more. Your team is as it was.",
+};
+
+const REDRAFT_FULL_TEXT =
+  "The browser's storage is full, so your re-draft couldn't be saved. Your team is as it was.";
 
 const DRAFT_NOT_SAVED_TEXT =
   "Your draft can't be saved in this browser, so it will be lost if you leave or reload.";
@@ -100,7 +122,7 @@ function discCanvas(mark: MarkName, teamKit: Kit, css = 22): HTMLCanvasElement {
 }
 
 export function createCombineScreen(options: CombineOptions): Panel {
-  const { savedTeam, onChange, onFinish, onPlay } = options;
+  const { savedTeam, backHref, onChange, onFinish, onPlay } = options;
   let draft = options.draft;
   let pool = draftPool(draft);
   const teamKit = kit(draft.color, 'home');
@@ -164,7 +186,7 @@ export function createCombineScreen(options: CombineOptions): Panel {
 
   const actions = el('div', 'form-actions');
   const back = el('a', 'button', 'Back');
-  back.href = NEW_TEAM_HASH;
+  back.href = backHref;
   const done = el('button', 'button button-primary');
   done.type = 'button';
   actions.append(back, done);
@@ -456,14 +478,26 @@ export function createCombineScreen(options: CombineOptions): Panel {
 
   function finish(team: Team): void {
     const result = onFinish(team);
+    if (result.ok) {
+      onPlay(result.team, true);
+      return;
+    }
+    // A re-draft that wasn't saved changed nothing: your team stays as it was,
+    // so there's nothing to play anyway.
+    if (draft.redraft) {
+      storageNotice.textContent =
+        result.problem === 'full' ? REDRAFT_FULL_TEXT : FINISH_PROBLEM_TEXT[result.problem];
+      storageNotice.hidden = false;
+      return;
+    }
     // Where the browser saves nothing at all, the screen has said so from the start: just play.
     // Full storage gets its own message, and Play anyway.
-    if (result.ok || result.problem === 'unavailable') {
-      onPlay(team, result.ok);
+    if (result.problem === 'unavailable') {
+      onPlay(team, false);
       return;
     }
     unsaved = team;
-    storageNotice.textContent = `${STORAGE_PROBLEM_TEXT[result.problem]} You can still play it now.`;
+    storageNotice.textContent = `${FINISH_PROBLEM_TEXT[result.problem]} You can still play it now.`;
     storageNotice.hidden = false;
     done.textContent = 'Play anyway';
   }

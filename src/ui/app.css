@@ -1960,6 +1960,19 @@ a.button {
   display: none;
 }
 
+/* Re-drafting the team (#111), at the bottom of the roster. */
+.pharm-redraft {
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-line);
+}
+
+.pharm-redraft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
 /* A spoof's name on the roster and the Stats tab opens its card (#109). */
 .roster-name,
 .spoof-lines-link {
