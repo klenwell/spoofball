@@ -241,13 +241,12 @@ export function createPharmScreen(options: PharmScreenOptions): Panel {
     status.setAttribute('role', 'status');
     const inProgress = redraft.draftInProgress();
     if (inProgress === 'new-team') {
-      box.append(
-        el(
-          'p',
-          'pharm-note',
-          "A new team's draft is in progress, so you can't re-draft this team now.",
-        ),
-      );
+      // A link back to that draft (the owner, #111 QA; built in #112).
+      const note = el('p', 'pharm-note');
+      const resume = el('a', undefined, "A new team's draft is in progress");
+      resume.href = COMBINE_HASH;
+      note.append(resume, ", so you can't re-draft this team now.");
+      box.append(note);
       return box;
     }
     const actions = el('div', 'pharm-redraft-actions');

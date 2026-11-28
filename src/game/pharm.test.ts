@@ -165,12 +165,12 @@ describe('drawProspectTotal', () => {
     expect(above / (above + below)).toBeLessThan(0.65);
   });
 
-  it('takes an outlier no more than 15% beyond the range', () => {
+  it('takes an outlier no more than 10% beyond the range', () => {
     const totals = draw();
-    expect(Math.max(...totals)).toBeLessThanOrEqual(Math.round(range.high * 1.15));
-    expect(Math.min(...totals)).toBeGreaterThanOrEqual(Math.round(range.low * 0.85));
-    expect(Math.max(...totals)).toBeGreaterThan(range.high * 1.1);
-    expect(Math.min(...totals)).toBeLessThan(range.low * 0.9);
+    expect(Math.max(...totals)).toBeLessThanOrEqual(Math.round(range.high * 1.1));
+    expect(Math.min(...totals)).toBeGreaterThanOrEqual(Math.round(range.low * 0.9));
+    expect(Math.max(...totals)).toBeGreaterThan(range.high * 1.06);
+    expect(Math.min(...totals)).toBeLessThan(range.low * 0.94);
   });
 
   it('has a soft middle: the middle third of the range is likelier than either end', () => {
