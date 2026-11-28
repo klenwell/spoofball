@@ -2,10 +2,11 @@ import { kit } from '../design/kits';
 import { canReplace, moveSpoof } from '../game/pharm';
 import { PROSPECTS } from '../game/roster';
 import { retiredSpoofs } from '../game/stats';
-import type { Team } from '../game/teams';
+import { SPOOFS_PER_TEAM, type Team } from '../game/teams';
 import { startWarmUp, stepWarmUp, warmUpSeed, type WarmUp } from '../game/warm-up';
 import {
   STORAGE_PROBLEM_TEXT,
+  type RedraftProblem,
   type RosterResult,
   type SaveResult,
   type StatsResult,
@@ -13,7 +14,7 @@ import {
 } from '../storage/saved-team';
 import type { Panel, PanelDetail } from './app-shell';
 import { el, newSeed, teamLogo } from './dom';
-import { NEW_TEAM_HASH, PROSPECTS_HASH, cardHash } from './routes';
+import { COMBINE_HASH, NEW_TEAM_HASH, PROSPECTS_HASH, cardHash } from './routes';
 import { createReplaceView, type ReplaceView } from './replace-spoof';
 import { createRetiredCard, type RetiredCard } from './retired-card';
 import { createSpoofCard, type SpoofCard } from './spoof-card';
@@ -37,9 +38,24 @@ import {
  * change is saved at once, and not while a match is in progress.
  *
  * Tapping a row, or its name, opens the spoof's card (#109): the same screen
- * shows it, at `#/pharm/<id>`. "Re-draft the team" comes with #111: until
- * then, it isn't shown.
+ * shows it, at `#/pharm/<id>`.
+ *
+ * **Re-draft the team** (#111), at the bottom, asks first, then opens a full
+ * combine. With a re-draft in progress, it's **Continue the re-draft** and
+ * **Discard the re-draft** instead. It isn't offered while a new team's
+ * draft is in progress, or during a match, when only Discard stays.
  */
+
+/** Re-drafting the team (#111), from the app shell, which holds the draft in progress. */
+export interface RedraftHooks {
+  /** The draft in progress: a re-draft of this team, a new team's, or none. */
+  readonly draftInProgress: () => 'redraft' | 'new-team' | null;
+  /** Begins a re-draft and saves it; says whether it began. */
+  readonly begin: () =>
+    { readonly ok: true } | { readonly ok: false; readonly problem: RedraftProblem };
+  /** Throws the re-draft in progress away; says whether that was saved. */
+  readonly discard: () => SaveResult;
+}
 
 export interface PharmScreenOptions {
   /** The team in play when the screen was built. */
@@ -54,7 +70,16 @@ export interface PharmScreenOptions {
   readonly onChange: (team: Team) => SaveResult;
   /** Swaps a prospect in for a spoof (#110), saving it all, and puts the team in play. */
   readonly onSwap: (prospectId: string, spoofId: string) => SwapResult;
+  readonly redraft: RedraftHooks;
 }
+
+/** Why a re-draft couldn't begin (#111). */
+const REDRAFT_PROBLEM_TEXT: Readonly<Record<RedraftProblem, string>> = {
+  ...STORAGE_PROBLEM_TEXT,
+  'match-in-progress': 'A match is in progress: finish it first.',
+  'draft-in-progress': 'Another draft is in progress.',
+  'no-redraft': "The re-draft isn't in progress any more.",
+};
 
 /** A warm-up cell's size on the roster, in CSS px. */
 const CELL_SIZE = 52;
@@ -68,7 +93,7 @@ interface Row {
 }
 
 export function createPharmScreen(options: PharmScreenOptions): Panel {
-  const { isSaved, loadStats, loadRoster, matchInProgress, onChange, onSwap } = options;
+  const { isSaved, loadStats, loadRoster, matchInProgress, onChange, onSwap, redraft } = options;
   let team = options.team;
   const root = el('div', 'pharm-screen');
   const teamKit = kit(team.color, 'home');
@@ -115,7 +140,7 @@ export function createPharmScreen(options: PharmScreenOptions): Panel {
         el('p', 'pharm-note', 'A match is in progress: finish it to change the order.'),
       );
     }
-    section.append(message);
+    section.append(message, redraftSection(locked));
     root.replaceChildren(section);
     if (focus) {
       const row = rows.find((r) => r.id === focus.id);
@@ -206,6 +231,116 @@ export function createPharmScreen(options: PharmScreenOptions): Panel {
     });
     rows = [];
     root.replaceChildren(card.element);
+  }
+
+  // --- Re-drafting (#111) ------------------------------------------------------
+  /** What the roster offers for a re-draft, at the bottom. */
+  function redraftSection(locked: boolean): HTMLElement {
+    const box = el('div', 'pharm-redraft');
+    const status = el('p', 'pharm-message');
+    status.setAttribute('role', 'status');
+    const inProgress = redraft.draftInProgress();
+    if (inProgress === 'new-team') {
+      box.append(
+        el(
+          'p',
+          'pharm-note',
+          "A new team's draft is in progress, so you can't re-draft this team now.",
+        ),
+      );
+      return box;
+    }
+    const actions = el('div', 'pharm-redraft-actions');
+    if (inProgress === 'redraft' && !locked) {
+      const resume = el('a', 'button button-primary', 'Continue the re-draft');
+      resume.href = COMBINE_HASH;
+      actions.append(resume);
+    } else if (inProgress === null && !locked) {
+      const start = el('button', 'button', 'Re-draft the team');
+      start.type = 'button';
+      const dialog = createRedraftDialog();
+      start.addEventListener('click', () => {
+        dialog.open(start, status);
+      });
+      actions.append(start);
+      box.append(dialog.element);
+    }
+    if (inProgress === 'redraft') {
+      const discard = el('button', 'button', 'Discard the re-draft');
+      discard.type = 'button';
+      discard.addEventListener('click', () => {
+        const discarded = redraft.discard();
+        if (!discarded.ok) {
+          status.textContent = `The re-draft couldn't be discarded. ${STORAGE_PROBLEM_TEXT[discarded.problem]}`;
+          return;
+        }
+        render();
+        root.querySelector<HTMLElement>('.pharm-redraft .button')?.focus();
+      });
+      actions.append(discard);
+    }
+    if (locked) {
+      box.append(el('p', 'pharm-note', 'A match is in progress: finish it to re-draft the team.'));
+    } else if (inProgress === 'redraft') {
+      box.append(el('p', 'pharm-note', 'Your re-draft is waiting in the combine.'));
+    }
+    if (actions.childElementCount > 0) box.prepend(actions);
+    box.append(status);
+    return box;
+  }
+
+  /**
+   * The warning before a re-draft (#111): what goes and what stays. A modal
+   * `<dialog>`, with **Keep my team** focused first, so a stray Enter
+   * changes nothing.
+   */
+  function createRedraftDialog() {
+    const dialog = el('dialog', 'confirm-dialog');
+    const title = el('h2', 'confirm-title');
+    title.id = 'redraft-title';
+    const body = el('p', 'confirm-body');
+    body.id = 'redraft-body';
+    dialog.setAttribute('aria-labelledby', title.id);
+    dialog.setAttribute('aria-describedby', body.id);
+    const keep = el('button', 'button', 'Keep my team');
+    keep.type = 'button';
+    const go = el('button', 'button button-primary', 'Re-draft');
+    go.type = 'button';
+    const actions = el('div', 'confirm-actions');
+    actions.append(keep, go);
+    dialog.append(title, body, actions);
+    let opener: HTMLElement | null = null;
+    let status: HTMLElement | null = null;
+    keep.addEventListener('click', () => {
+      dialog.close();
+    });
+    dialog.addEventListener('close', () => {
+      if (dialog.returnValue !== 'redraft') opener?.focus();
+    });
+    go.addEventListener('click', () => {
+      dialog.returnValue = 'redraft';
+      dialog.close();
+      const begun = redraft.begin();
+      if (begun.ok) {
+        window.location.hash = COMBINE_HASH;
+        return;
+      }
+      if (status)
+        status.textContent = `The re-draft couldn't begin. ${REDRAFT_PROBLEM_TEXT[begun.problem]}`;
+      opener?.focus();
+    });
+    return {
+      element: dialog,
+      open(from: HTMLElement, line: HTMLElement): void {
+        opener = from;
+        status = line;
+        title.textContent = `Re-draft ${team.name}?`;
+        body.textContent = `You'll pick ${String(SPOOFS_PER_TEAM)} new spoofs in a full combine. When you finish, your ${String(SPOOFS_PER_TEAM)} spoofs retire, keeping their lines on the Stats tab, and your record and draft picks start over. ${team.name} keeps its name, color, logo and join date. Nothing changes until you finish.`;
+        dialog.returnValue = '';
+        dialog.showModal();
+        keep.focus();
+      },
+    };
   }
 
   function header(stats: StatsResult): HTMLElement {

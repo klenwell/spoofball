@@ -25,11 +25,22 @@ export interface Draft {
   readonly renames: Readonly<Record<string, string>>;
   /** Marks you chose (#74), by candidate id. The rest wear their type's. */
   readonly marks: Readonly<Record<string, MarkName>>;
+  /**
+   * True for a re-draft of your saved team (#111): finishing it keeps the
+   * team and its join date, and retires its spoofs. Missing for a new team.
+   */
+  readonly redraft?: true;
 }
 
 /** A new draft, with nothing picked. */
 export function startDraft(choices: Pick<Draft, 'name' | 'color' | 'logo'>, seed: number): Draft {
   return { ...choices, name: choices.name.trim(), seed, picks: [], renames: {}, marks: {} };
+}
+
+/** A re-draft of a team (#111): a full combine, under the team's own name, color and logo. */
+export function startRedraft(team: Pick<Team, 'name' | 'color' | 'logo'>, seed: number): Draft {
+  const { name, color, logo } = team;
+  return { ...startDraft({ name, color, logo }, seed), redraft: true };
 }
 
 /** The draft's pool, with any renames and chosen marks applied. */

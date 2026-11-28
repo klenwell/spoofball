@@ -1,4 +1,4 @@
-import { draftProblem, type Draft } from '../game/draft';
+import { draftProblem, startRedraft, type Draft } from '../game/draft';
 import { isTeamLogo } from '../game/logos';
 import type { MatchRecord } from '../game/match';
 import { createRandom } from '../game/random';
@@ -7,6 +7,7 @@ import {
   LOG_LENGTH,
   addMatch,
   emptyTeamStats,
+  restartStats,
   retireSpoofs,
   type LoggedMatch,
   type Result,
@@ -15,7 +16,7 @@ import {
   type SpoofTotals,
   type TeamStats,
 } from '../game/stats';
-import { afterMatch, draftProspect, type DraftProblem } from '../game/pharm';
+import { afterMatch, draftProspect, withUnusedIds, type DraftProblem } from '../game/pharm';
 import { emptyRoster, rosterProblems, type Roster } from '../game/roster';
 import { drawSpoofName } from '../game/spoof-names';
 import { createSpoof, teamProblems, type Spoof, type Team } from '../game/teams';
@@ -251,6 +252,7 @@ function savedDraft(draft: Draft): SavedDraft {
     picks: [...draft.picks],
     renames: { ...draft.renames },
     marks: { ...draft.marks },
+    ...(draft.redraft ? { redraft: true as const } : {}),
   };
 }
 
@@ -425,6 +427,100 @@ export function swapInProspect(
   if (stats.ok && leaving) saved.stats = retireSpoofs(stats.stats, [leaving], date);
   const written = write(store, saved);
   return written.ok ? { ok: true, team: drafted.team, roster: drafted.roster } : written;
+}
+
+/** Why a re-draft couldn't start or finish (#111). */
+export type RedraftProblem =
+  LoadProblem | SaveProblem | 'match-in-progress' | 'draft-in-progress' | 'no-redraft';
+
+export type RedraftResult =
+  | { readonly ok: true; readonly draft: Draft }
+  | { readonly ok: false; readonly problem: RedraftProblem; readonly details?: readonly string[] };
+
+/**
+ * Starts a re-draft of the saved team (#111): a full combine from `seed`,
+ * under the team's name, color and logo, saved like a new team's draft.
+ * Nothing on the team changes until it's finished. Refused during a match,
+ * and while any draft is in progress: the game holds one at a time.
+ */
+export function beginRedraft(store: KeyValueStore | null, seed: number): RedraftResult {
+  const loaded = loadTeam(store);
+  if (!loaded.ok) return loaded;
+  if (!store) return { ok: false, problem: 'unavailable' };
+  if (hasMatchInProgress(store)) return { ok: false, problem: 'match-in-progress' };
+  if (loadDraft(store)) return { ok: false, problem: 'draft-in-progress' };
+  const draft = startRedraft(loaded.team, seed);
+  const saved = saveDraft(store, draft);
+  return saved.ok ? { ok: true, draft } : saved;
+}
+
+export type FinishRedraftResult =
+  | { readonly ok: true; readonly team: Team }
+  | { readonly ok: false; readonly problem: RedraftProblem; readonly details?: readonly string[] };
+
+/**
+ * Finishes the re-draft in progress (#111) with the 5 spoofs `drafted`, on
+ * `date` (`YYYY-MM-DD`). The saved team keeps its name, color and logo, and
+ * takes the new spoofs. Its old spoofs retire (#100), keeping their lines
+ * with those retired before, and its record starts over, keeping the day it
+ * joined. Its prospects (its draft picks) go, but their count carries on,
+ * so no new prospect's id repeats a retired one's. The new spoofs get ids
+ * no saved spoof has used (`withUnusedIds`). It all goes in one write, which
+ * ends the draft. Stats or prospects that can't be read are left as they
+ * were; their ids can't be avoided then, a known edge (#123 review). Refused
+ * during a match, and with no re-draft in progress.
+ */
+export function finishRedraft(
+  store: KeyValueStore | null,
+  drafted: Team,
+  date: string,
+): FinishRedraftResult {
+  const loaded = loadTeam(store);
+  if (!loaded.ok) return loaded;
+  if (!store) return { ok: false, problem: 'unavailable' };
+  if (!isDay(date)) return { ok: false, problem: 'invalid' };
+  if (hasMatchInProgress(store)) return { ok: false, problem: 'match-in-progress' };
+  if (loadDraft(store)?.redraft !== true) return { ok: false, problem: 'no-redraft' };
+  const old = loaded.team;
+  const stats = loadStats(store);
+  const roster = loadRoster(store);
+  const used = new Set([
+    ...old.spoofs.map((s) => s.id),
+    ...(stats.ok ? Object.keys(stats.stats.spoofs) : []),
+    ...(roster.ok ? roster.roster.prospects.map((p) => p.id) : []),
+  ]);
+  const team = withUnusedIds(
+    { name: old.name, color: old.color, logo: old.logo, spoofs: drafted.spoofs },
+    used,
+  );
+  const problems = teamProblems(team);
+  if (problems.length > 0) return { ok: false, problem: 'invalid', details: problems };
+
+  const saved: SavedRecord = { version: SAVE_VERSION, team: savedTeam(team) };
+  keepTeamParts(savedData(store), saved);
+  if (stats.ok) saved.stats = restartStats(stats.stats, old.spoofs, date);
+  if (roster.ok) saved.roster = savedRoster({ ...roster.roster, prospects: [] });
+  const written = write(store, saved);
+  return written.ok ? { ok: true, team } : written;
+}
+
+/**
+ * Throws away the re-draft in progress (#111), keeping the rest of the
+ * record as it is: nothing on the team had changed. A new team's draft is
+ * never touched.
+ */
+export function discardRedraft(store: KeyValueStore | null): SaveResult {
+  if (!store) return { ok: false, problem: 'unavailable' };
+  const before = savedData(store);
+  if (loadDraft(store)?.redraft !== true || !before) return { ok: true };
+  const rest = { ...before };
+  delete rest.draft;
+  try {
+    store.setItem(STORAGE_KEY, JSON.stringify(rest));
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, problem: isQuotaError(error) ? 'full' : 'unavailable' };
+  }
 }
 
 /** Why a match couldn't be added to the record. */
@@ -665,7 +761,18 @@ function draftFrom(data: unknown): Draft | null {
       marks[id] = mark;
     }
   }
-  return { name, color: color as TeamColorName, logo, seed, picks, renames, marks };
+  // Since #111: a re-draft of the saved team.
+  if (data.redraft !== undefined && data.redraft !== true) return null;
+  return {
+    name,
+    color: color as TeamColorName,
+    logo,
+    seed,
+    picks,
+    renames,
+    marks,
+    ...(data.redraft === true ? { redraft: true as const } : {}),
+  };
 }
 
 /** Names a version 1 team's spoofs, in order, from a seed made from the saved text. */

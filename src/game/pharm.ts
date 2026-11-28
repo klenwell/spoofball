@@ -296,3 +296,21 @@ export function canReplace(team: Team, roster: Roster, spoofId: string): boolean
     canDraft(roster) && roster.prospects.some((p) => draftProspect(team, roster, p.id, spoofId).ok)
   );
 }
+
+/**
+ * The team with every spoof's id unlike any in `used` (#111). A combine's
+ * pool always numbers its candidates `p1` to `p10`, so a re-drafted spoof
+ * could otherwise take a retired spoof's id, and with it its totals. A
+ * spoof whose id is taken gets a round number after it: `p3r2`, then
+ * `p3r3`, and so on.
+ */
+export function withUnusedIds(team: Team, used: ReadonlySet<string>): Team {
+  const taken = new Set(used);
+  const spoofs = team.spoofs.map((spoof) => {
+    let id = spoof.id;
+    for (let round = 2; taken.has(id); round += 1) id = `${spoof.id}r${String(round)}`;
+    taken.add(id);
+    return id === spoof.id ? spoof : { ...spoof, id };
+  });
+  return { ...team, spoofs };
+}

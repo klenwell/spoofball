@@ -23,6 +23,9 @@ import {
   saveMatchInProgress,
   saveRoster,
   saveTeam,
+  beginRedraft,
+  discardRedraft,
+  finishRedraft,
   swapInProspect,
 } from './saved-team';
 import { emptyRoster, type Roster } from '../game/roster';
@@ -32,6 +35,7 @@ import { generateSpoof, NEW_SPOOF_SKILL_TOTAL } from '../game/teams';
 import {
   chooseMark,
   draftPool,
+  draftedTeam,
   renameCandidate,
   startDraft,
   togglePick,
@@ -1660,6 +1664,263 @@ describe('swapInProspect (#110)', () => {
     expect(swapInProspect(memoryStorage(), 'x1', 'c1', DAY)).toEqual({
       ok: false,
       problem: 'none',
+    });
+  });
+});
+
+describe('re-drafting (#111)', () => {
+  const JOINED = '2026-11-20';
+  const DAY = '2026-11-28';
+  /** The Spoofs with the ids a combine gives (`p1` to `p5`), so a re-draft's picks can clash with them. */
+  const OLD: Team = {
+    ...SPOOFS,
+    spoofs: SPOOFS.spoofs.map((s, i) => ({ ...s, id: `p${String(i + 1)}` })),
+  };
+
+  /** The saved record, loosely typed. */
+  const raw = (store: ReturnType<typeof memoryStorage>) =>
+    JSON.parse(store.items.get(STORAGE_KEY) ?? '') as Record<string, unknown>;
+
+  /** OLD saved, with a lost match played and its prospect drawn. */
+  function savedWithRecord() {
+    const store = memoryStorage();
+    saveTeam(store, OLD, { endDraft: true, joined: JOINED });
+    const played = matchRecord(computerMatch(OLD, EMBERS, TEST_SEED));
+    recordMatch(store, played, JOINED);
+    saveRoster(store, afterMatch(emptyRoster(5), OLD, 'lost'));
+    return store;
+  }
+
+  /** The 5 cheapest picks of a draft, as the team it makes. */
+  function fivePicked(draft: Draft): Team {
+    const pool = draftPool(draft);
+    let picked = draft;
+    for (const c of [...pool].sort((a, b) => a.price - b.price).slice(0, 5)) {
+      picked = togglePick(picked, pool, c.spoof.id);
+    }
+    const team = draftedTeam(picked);
+    if (!team) throw new Error('setup');
+    return team;
+  }
+
+  /** Saves a match in progress for OLD, after its first scrum. */
+  function inMatch(store: ReturnType<typeof memoryStorage>): void {
+    let match = startMatch(OLD, EMBERS, TEST_SEED);
+    match = playScrum(match, computerMise(match));
+    saveMatchInProgress(store, matchRecord(match, { soFar: true }), DAY);
+  }
+
+  /** A store with a re-draft begun, and the team its 5 cheapest picks make. */
+  function redrafting() {
+    const store = savedWithRecord();
+    const begun = beginRedraft(store, TEST_SEED);
+    if (!begun.ok) throw new Error(begun.problem);
+    return { store, drafted: fivePicked(begun.draft) };
+  }
+
+  describe('beginRedraft', () => {
+    it('saves a re-draft under the team’s name, color and logo, changing nothing else', () => {
+      const store = savedWithRecord();
+      const stats = loadStats(store);
+
+      const begun = beginRedraft(store, TEST_SEED);
+
+      expect(begun.ok && begun.draft).toMatchObject({
+        name: OLD.name,
+        color: OLD.color,
+        logo: OLD.logo,
+        picks: [],
+        redraft: true,
+      });
+      expect(loadDraft(store)).toEqual(begun.ok && begun.draft);
+      expect(loadTeam(store)).toEqual({ ok: true, team: OLD });
+      expect(loadStats(store)).toEqual(stats);
+    });
+
+    it('is refused during a match, changing nothing', () => {
+      const store = savedWithRecord();
+      inMatch(store);
+      const before = store.items.get(STORAGE_KEY);
+
+      expect(beginRedraft(store, TEST_SEED)).toEqual({ ok: false, problem: 'match-in-progress' });
+      expect(store.items.get(STORAGE_KEY)).toBe(before);
+    });
+
+    it('is refused while a draft is in progress, changing nothing', () => {
+      const store = savedWithRecord();
+      saveDraft(store, startDraft({ name: 'Next', color: 'red', logo: '🐝' }, TEST_SEED));
+      const before = store.items.get(STORAGE_KEY);
+
+      expect(beginRedraft(store, TEST_SEED)).toEqual({ ok: false, problem: 'draft-in-progress' });
+      expect(store.items.get(STORAGE_KEY)).toBe(before);
+    });
+
+    it('needs a saved team', () => {
+      expect(beginRedraft(memoryStorage(), TEST_SEED)).toEqual({ ok: false, problem: 'none' });
+    });
+  });
+
+  describe('a saved re-draft', () => {
+    it('loads back as a re-draft', () => {
+      const { store } = redrafting();
+      expect(loadDraft(store)?.redraft).toBe(true);
+    });
+
+    it('can’t be read with a re-draft mark that isn’t true', () => {
+      const { store } = redrafting();
+      const record = raw(store) as { draft: Record<string, unknown> };
+      record.draft.redraft = 'yes';
+      store.items.set(STORAGE_KEY, JSON.stringify(record));
+
+      expect(loadDraft(store)).toBeNull();
+    });
+  });
+
+  describe('finishRedraft', () => {
+    it('keeps the team’s name, color and logo, with the new spoofs, in one write that ends the draft', () => {
+      const { store, drafted } = redrafting();
+      let writes = 0;
+      const counted = {
+        ...store,
+        setItem: (k: string, v: string) => {
+          writes += 1;
+          store.setItem(k, v);
+        },
+      };
+
+      const result = finishRedraft(counted, drafted, DAY);
+
+      expect(writes).toBe(1);
+      if (!result.ok) throw new Error(result.problem);
+      expect(result.team).toMatchObject({ name: OLD.name, color: OLD.color, logo: OLD.logo });
+      expect(result.team.spoofs.map((s) => s.name)).toEqual(drafted.spoofs.map((s) => s.name));
+      expect(loadTeam(store)).toEqual({ ok: true, team: result.team });
+      expect(loadDraft(store)).toBeNull();
+    });
+
+    it('gives the new spoofs ids no old spoof had, so none takes a retired spoof’s line', () => {
+      const { store, drafted } = redrafting();
+      // The cheapest picks share ids with the old team.
+      expect(drafted.spoofs.some((s) => OLD.spoofs.some((o) => o.id === s.id))).toBe(true);
+
+      const result = finishRedraft(store, drafted, DAY);
+
+      const ids = result.ok ? result.team.spoofs.map((s) => s.id) : [];
+      expect(ids.filter((id) => OLD.spoofs.some((o) => o.id === id))).toEqual([]);
+      const stats = loadStats(store);
+      expect(ids.filter((id) => stats.ok && id in stats.stats.spoofs)).toEqual([]);
+    });
+
+    it('retires the old spoofs, keeps the join day, and starts the record over', () => {
+      const { store, drafted } = redrafting();
+      const before = loadStats(store);
+      if (!before.ok) throw new Error(before.problem);
+
+      finishRedraft(store, drafted, DAY);
+
+      const after = loadStats(store);
+      if (!after.ok) throw new Error(after.problem);
+      expect({ ...after.stats, spoofs: {} }).toEqual(emptyTeamStats(JOINED));
+      const played = OLD.spoofs.filter((s) => before.stats.spoofs[s.id]);
+      expect(played.length).toBeGreaterThan(0);
+      for (const spoof of played) {
+        expect(after.stats.spoofs[spoof.id]).toMatchObject({
+          matches: before.stats.spoofs[spoof.id]?.matches,
+          name: spoof.name,
+          mark: spoof.mark,
+          retired: { date: DAY },
+        });
+      }
+    });
+
+    it('cleans the slate, keeping the count, so new prospects’ ids don’t repeat', () => {
+      const { store, drafted } = redrafting();
+      const before = loadRoster(store);
+      expect(before.ok && before.roster.prospects.length).toBe(1);
+
+      finishRedraft(store, drafted, DAY);
+
+      const after = loadRoster(store);
+      expect(after.ok && after.roster).toEqual(before.ok && { ...before.roster, prospects: [] });
+    });
+
+    it('is refused on a day that isn’t YYYY-MM-DD, changing nothing', () => {
+      const { store, drafted } = redrafting();
+      const before = store.items.get(STORAGE_KEY);
+
+      expect(finishRedraft(store, drafted, 'today')).toEqual({ ok: false, problem: 'invalid' });
+      expect(store.items.get(STORAGE_KEY)).toBe(before);
+    });
+
+    it('is refused during a match, changing nothing', () => {
+      const { store, drafted } = redrafting();
+      inMatch(store);
+      const before = store.items.get(STORAGE_KEY);
+
+      expect(finishRedraft(store, drafted, DAY)).toEqual({
+        ok: false,
+        problem: 'match-in-progress',
+      });
+      expect(store.items.get(STORAGE_KEY)).toBe(before);
+    });
+
+    it('is refused with no re-draft in progress, changing nothing', () => {
+      const { drafted } = redrafting();
+      const store = savedWithRecord();
+      saveDraft(store, startDraft({ name: 'Next', color: 'red', logo: '🐝' }, TEST_SEED));
+      const before = store.items.get(STORAGE_KEY);
+
+      expect(finishRedraft(store, drafted, DAY)).toEqual({ ok: false, problem: 'no-redraft' });
+      expect(store.items.get(STORAGE_KEY)).toBe(before);
+    });
+
+    it('gives the new spoofs no id of a spoof retired before (#123 review)', () => {
+      // A first re-draft retires the old team; a second, from the same pool,
+      // would otherwise hand their ids, and lines, to new spoofs.
+      const { store, drafted } = redrafting();
+      finishRedraft(store, drafted, DAY);
+      const retired = loadStats(store);
+      const retiredIds = retired.ok ? Object.keys(retired.stats.spoofs) : [];
+      expect(retiredIds.length).toBeGreaterThan(0);
+      const again = beginRedraft(store, TEST_SEED);
+      if (!again.ok) throw new Error(again.problem);
+
+      const result = finishRedraft(store, fivePicked(again.draft), '2026-11-29');
+
+      const ids = result.ok ? result.team.spoofs.map((s) => s.id) : [];
+      expect(ids).toHaveLength(5);
+      expect(ids.filter((id) => retiredIds.includes(id))).toEqual([]);
+    });
+
+    it('leaves everything as it was when the save fails', () => {
+      const { store, drafted } = redrafting();
+      const text = store.items.get(STORAGE_KEY) ?? '';
+      const full = fullStorage({ [STORAGE_KEY]: text });
+
+      expect(finishRedraft(full, drafted, DAY)).toEqual({ ok: false, problem: 'full' });
+      expect(full.getItem(STORAGE_KEY)).toBe(text);
+    });
+  });
+
+  describe('discardRedraft', () => {
+    it('drops the re-draft and keeps the rest as it was', () => {
+      const store = savedWithRecord();
+      const before = raw(store);
+      beginRedraft(store, TEST_SEED);
+
+      expect(discardRedraft(store)).toEqual({ ok: true });
+
+      expect(loadDraft(store)).toBeNull();
+      expect(raw(store)).toEqual(before);
+    });
+
+    it('never touches a new team’s draft', () => {
+      const store = savedWithRecord();
+      const draft = startDraft({ name: 'Next', color: 'red', logo: '🐝' }, TEST_SEED);
+      saveDraft(store, draft);
+
+      expect(discardRedraft(store)).toEqual({ ok: true });
+      expect(loadDraft(store)).toEqual(draft);
     });
   });
 });

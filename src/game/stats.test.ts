@@ -11,6 +11,7 @@ import {
   emptyTeamStats,
   finishedMatches,
   matchesPlayed,
+  restartStats,
   retireSpoofs,
   retiredSpoofs,
   RETIRED_MARK,
@@ -384,5 +385,27 @@ describe('retiring spoofs (#100)', () => {
         ['b', RETIRED_NAME],
       ]);
     });
+  });
+});
+
+describe('restartStats (#111)', () => {
+  const LATER = '2026-11-28';
+  const leaving = (id: string) => ({ id, name: `Old ${id}`, mark: 'heart' as const });
+
+  it('retires the team, keeps earlier retirements and the join day, and starts the rest over', () => {
+    const played = afterMatches(aMatchRecord(), aMatchRecord({ result: 'lost' }));
+    const before = retireSpoofs(played, [leaving('d')], DAY);
+
+    const after = restartStats(before, ['a', 'b', 'c'].map(leaving), LATER);
+
+    expect(after).toEqual({
+      ...emptyTeamStats(DAY),
+      spoofs: retireSpoofs(before, ['a', 'b', 'c'].map(leaving), LATER).spoofs,
+    });
+    expect(retiredSpoofs(after, { spoofs: [] }).map((r) => r.id)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('keeps a team with no join day without one', () => {
+    expect(restartStats(emptyTeamStats(null), [], LATER).joined).toBeNull();
   });
 });

@@ -12,6 +12,7 @@ import {
   renameCandidate,
   renameProblem,
   startDraft,
+  startRedraft,
   togglePick,
   type Draft,
 } from './draft';
@@ -243,5 +244,23 @@ describe('draftProblem', () => {
   it('finds a rename that matches another candidate', () => {
     const other = createPool(TEST_SEED)[1]?.spoof.name ?? '';
     expect(draftProblem({ ...valid, renames: { p1: other } })).not.toBeNull();
+  });
+});
+
+describe('startRedraft (#111)', () => {
+  it('starts a full combine under the team’s name, color and logo, marked as a re-draft', () => {
+    const draft = startRedraft({ name: 'Hoppers', color: 'teal', logo: '🐸' }, TEST_SEED);
+
+    expect(draft).toEqual({
+      ...startDraft({ name: 'Hoppers', color: 'teal', logo: '🐸' }, TEST_SEED),
+      redraft: true,
+    });
+    expect(draftProblem(draft)).toBeNull();
+  });
+
+  it('takes only the team’s name, color and logo, not its spoofs', () => {
+    const team = { name: 'Hoppers', color: 'teal' as const, logo: '🐸', spoofs: [] };
+
+    expect(Object.keys(startRedraft(team, TEST_SEED))).not.toContain('spoofs');
   });
 });

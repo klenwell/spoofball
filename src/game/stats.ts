@@ -279,3 +279,16 @@ export function retiredSpoofs(
   // Stable, so those with no retirement keep their saved order.
   return retired.sort((a, b) => (b.retired?.order ?? 0) - (a.retired?.order ?? 0));
 }
+
+/**
+ * A re-draft's fresh start (#111): the team's spoofs retire on `date`,
+ * keeping their lines with the spoofs retired before, and everything else
+ * starts over, except the day the team joined.
+ */
+export function restartStats(
+  stats: TeamStats,
+  leaving: readonly Leaving[],
+  date: string,
+): TeamStats {
+  return { ...emptyTeamStats(stats.joined), spoofs: retireSpoofs(stats, leaving, date).spoofs };
+}

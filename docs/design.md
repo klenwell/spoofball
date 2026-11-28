@@ -116,7 +116,7 @@ On desktop, the arena sits in the center with the scoreboard above it.
 
 ![Pharm wireframes](design/wireframe-pharm.svg)
 
-1. **Roster:** your team and its record, then 5 rows, each with a moving spoof and its outcomes. "Re-draft the team" runs a full combine.
+1. **Roster:** your team and its record, then 5 rows, each with a moving spoof and its outcomes. "Re-draft the team" runs a full combine (#111).
 2. **Spoof card:** the spoof warming up in its cell, its outcomes, then "Scout: run drills" and "Replace this spoof".
 3. **Replace:** 3 prospects, for one draft pick. Tap a cell for drills, then pick one and swap it in. Your picks show as 3 dots.
 
@@ -263,6 +263,12 @@ The owner settled these while reviewing the wireframes on #20. Each epic still r
   - **Only a spoof that played retires with a line:** one replaced before playing a scrum has no totals, so nothing shows.
   - **No cap** on how many, for now: a replacement takes 3 losses, so the list grows slowly.
 - **Re-drafting** runs a full combine (10 candidates since #72). It keeps the team's name, color, logo and join date (the owner, #105). **After a clear warning, its 5 spoofs retire** (the owner, 2026-11-28, on #100), keeping their lines with the spoofs retired before, and **its record and prospects start over.**
+  - **Re-draft the team** (#111) sits at the bottom of the roster. It asks first, in the game's own dialog: you'll pick 5 new spoofs, your 5 retire and keep their Stats lines, your record and draft picks start over, and the team keeps its name, color, logo and join date. **Keep my team** has focus first. Nothing changes until the combine ends.
+  - **The combine** is the new team's: 10 candidates, 250 coins, the same warm-ups, drills, renaming and marks. **Back** goes to the roster. **Done** asks nothing more, saves, and opens the roster with the 5 new spoofs (the owner, 2026-11-28).
+  - **A re-draft in progress** is saved like a new team's draft, so a reload returns to it. Meanwhile the old team plays on as it was, and the roster shows **Continue the re-draft** and **Discard the re-draft**. Discarding asks nothing, since the team hasn't changed.
+  - **Not offered** while a new team's draft is in progress (the game holds one draft at a time), or during a match (the owner, 2026-11-28). Each time, the roster says why, and during a match **Discard the re-draft** stays. If a match starts while a re-draft waits, Done is refused until the match is over, and the combine says why. Starting a new team from the splash screen replaces a re-draft in progress with the new team's draft.
+  - **Spoof ids never repeat** (#111). Every combine numbers its candidates `p1` to `p10`, so a re-drafted spoof whose id a saved spoof has used gets a round number after it (`p3r2`, then `p3r3`), and never takes over a retired spoof's line. The roster keeps its count of prospects drawn, so new prospects' ids (`x4`, `x5`) don't repeat either.
+  - **What's saved:** a re-draft's draft is marked `redraft: true`. Finishing it saves the team, its stats and its cleaned roster in one write, and ends the draft. Stats or prospects that can't be read are left as they were.
 - **What's saved** (#106, save version 6): beside the team and its stats, its Pharm (`Roster` in `src/game/roster.ts`): up to 3 prospects, oldest first, saved as spoofs are. Their number is the team's draft picks, so there's no separate count. A seed and a count of prospects drawn let #107 draw each new prospect the same way every time. Each spoof's totals also keep the name and mark it had in its latest match, so a spoof that leaves the team can still be shown (#100). Since #100, a retired spoof's totals also keep when it retired: the day, and an order from 1 that puts two on the same day in order. Version 6 hadn't shipped, so the version stays 6. A new team starts with none of it; a version 5 team loads with no prospects, its stats kept.
 
 ### Stats

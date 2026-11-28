@@ -5,7 +5,10 @@ import { EMBERS, SPOOFS } from '../game/preset-teams';
 import type { Team } from '../game/teams';
 import {
   STORAGE_PROBLEM_TEXT,
+  beginRedraft,
   browserStorage,
+  discardRedraft,
+  finishRedraft,
   hasMatchInProgress,
   loadDraft,
   loadRoster,
@@ -18,6 +21,7 @@ import {
   saveTeam,
   swapInProspect,
   type KeyValueStore,
+  type RedraftResult,
   type SaveResult,
   type SwapResult,
 } from '../storage/saved-team';
@@ -25,8 +29,15 @@ import { createCombineScreen } from './combine-screen';
 import { el, newSeed, timeOfDay, today } from './dom';
 import { createMatchScreen, type MatchRecorder } from './match-screen';
 import { createNewTeamScreen } from './new-team-screen';
-import { createPharmScreen } from './pharm-screen';
-import { COMBINE_HASH, START_HASH, hashForRoute, routeFromHash, type Route } from './routes';
+import { createPharmScreen, type RedraftHooks } from './pharm-screen';
+import {
+  COMBINE_HASH,
+  NEW_TEAM_HASH,
+  START_HASH,
+  hashForRoute,
+  routeFromHash,
+  type Route,
+} from './routes';
 import { createSplashScreen } from './splash-screen';
 import { createStatsScreen } from './stats-screen';
 import { hashFor, tabById, tabs, type TabId } from './tabs';
@@ -45,6 +56,8 @@ import { hashFor, tabById, tabs, type TabId } from './tabs';
  *
  * Since #72 it also holds the draft in progress: the create screen starts or
  * updates it, the combine changes it, and finishing it saves the new team.
+ * Since #111 the draft can be a re-draft of the saved team, begun and
+ * discarded from the Pharm roster. The game holds one draft at a time.
  */
 
 const SOURCE_URL = 'https://github.com/klenwell/spoofball';
@@ -127,6 +140,7 @@ function panelBuilders(
   isSaved: (team: Team) => boolean,
   onChange: (team: Team) => SaveResult,
   onSwap: (prospectId: string, spoofId: string) => SwapResult,
+  redraft: RedraftHooks,
 ): Partial<Record<TabId, (team: Team) => Panel>> {
   return {
     match: (team) =>
@@ -140,6 +154,7 @@ function panelBuilders(
         matchInProgress: () => hasMatchInProgress(store),
         onChange,
         onSwap,
+        redraft,
       }),
     stats: (team) =>
       createStatsScreen({ team, isSaved: isSaved(team), loadStats: () => loadStats(store) }),
@@ -221,7 +236,19 @@ export function mountAppShell(root: HTMLElement): void {
 
   root.replaceChildren(header, screen, footer());
 
-  const builders = panelBuilders(store, (t) => t === savedTeam, changeTeam, swapIn);
+  const builders = panelBuilders(store, (t) => t === savedTeam, changeTeam, swapIn, {
+    draftInProgress: () => (draft === null ? null : draft.redraft ? 'redraft' : 'new-team'),
+    begin: () => {
+      const begun: RedraftResult = beginRedraft(store, newSeed());
+      if (begun.ok) draft = begun.draft;
+      return begun;
+    },
+    discard: () => {
+      const discarded = discardRedraft(store);
+      if (discarded.ok && draft?.redraft) draft = null;
+      return discarded;
+    },
+  });
 
   /**
    * Saves the team as changed in the Pharm, in a new order (#108) or with a
@@ -265,10 +292,10 @@ export function mountAppShell(root: HTMLElement): void {
 
   /**
    * Puts a team in play: tab screens are built afresh for it, and the game
-   * goes to Match. The team already in play goes back to its match instead,
-   * paused where you left it (the owner, #90).
+   * goes to Match, or to `tab`. The team already in play goes back to its
+   * match instead, paused where you left it (the owner, #90).
    */
-  function play(next: Team): void {
+  function play(next: Team, tab: TabId = 'match'): void {
     if (next === team) {
       window.location.hash = hashFor('match');
       return;
@@ -284,7 +311,7 @@ export function mountAppShell(root: HTMLElement): void {
     badgeLogo.textContent = next.logo;
     badgeName.textContent = next.name;
     badge.setAttribute('aria-label', `${next.name}: change team`);
-    window.location.hash = hashFor('match');
+    window.location.hash = hashFor(tab);
   }
   if (team) {
     badgeLogo.textContent = team.logo;
@@ -297,15 +324,36 @@ export function mountAppShell(root: HTMLElement): void {
       return createSplashScreen({ savedTeam, notice: savedTeam ? null : loadNotice, onPlay: play });
     }
     if (route.screen === 'new-team') {
+      // A re-draft (#111) isn't this screen's: a new team starts its own draft, in its place.
+      const ownDraft = draft?.redraft ? null : draft;
       return createNewTeamScreen({
         canSave: store !== null,
         savedTeam,
-        draft,
+        draft: ownDraft,
         onNext: (choices) => {
           // Changing your choices keeps the draft's pool and picks; otherwise a new pool.
-          draft = draft ? { ...draft, ...choices } : startDraft(choices, newSeed());
+          draft = ownDraft ? { ...ownDraft, ...choices } : startDraft(choices, newSeed());
           saveDraft(store, draft);
           window.location.hash = COMBINE_HASH;
+        },
+      });
+    }
+    if (route.screen === 'combine' && draft?.redraft) {
+      // A re-draft (#111): you were warned before it began. Done saves the
+      // team with its new spoofs and opens its roster.
+      return createCombineScreen({
+        draft,
+        savedTeam: null,
+        backHref: hashFor('pharm'),
+        onChange: (next) => {
+          draft = next;
+          return saveDraft(store, next);
+        },
+        onFinish: (drafted) => finishRedraft(store, drafted, today()),
+        onPlay: (team) => {
+          draft = null;
+          savedTeam = team;
+          play(team, 'pharm');
         },
       });
     }
@@ -313,12 +361,16 @@ export function mountAppShell(root: HTMLElement): void {
       return createCombineScreen({
         draft,
         savedTeam,
+        backHref: NEW_TEAM_HASH,
         onChange: (next) => {
           draft = next;
           return saveDraft(store, next);
         },
         // A new team: it joins the league today, with a fresh record (#89).
-        onFinish: (team) => saveTeam(store, team, { endDraft: true, joined: today() }),
+        onFinish: (team) => {
+          const saved = saveTeam(store, team, { endDraft: true, joined: today() });
+          return saved.ok ? { ok: true, team } : saved;
+        },
         onPlay: (team, saved) => {
           draft = null;
           if (saved) savedTeam = team;
