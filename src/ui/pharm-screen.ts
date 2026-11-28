@@ -1,6 +1,7 @@
 import { kit } from '../design/kits';
 import { canReplace, moveSpoof } from '../game/pharm';
 import { PROSPECTS } from '../game/roster';
+import { retiredSpoofs } from '../game/stats';
 import type { Team } from '../game/teams';
 import { startWarmUp, stepWarmUp, warmUpSeed, type WarmUp } from '../game/warm-up';
 import {
@@ -14,6 +15,7 @@ import type { Panel, PanelDetail } from './app-shell';
 import { el, newSeed, teamLogo } from './dom';
 import { NEW_TEAM_HASH, PROSPECTS_HASH, cardHash } from './routes';
 import { createReplaceView, type ReplaceView } from './replace-spoof';
+import { createRetiredCard, type RetiredCard } from './retired-card';
 import { createSpoofCard, type SpoofCard } from './spoof-card';
 import { hashFor } from './tabs';
 import { spoofLabel } from './spoof-label';
@@ -90,8 +92,8 @@ export function createPharmScreen(options: PharmScreenOptions): Panel {
   }
   keepWarmUps();
   let rows: Row[] = [];
-  /** A spoof's card (#109) or its replace screen (#110) on screen, or null for the roster. */
-  let card: SpoofCard | ReplaceView | null = null;
+  /** A spoof's card (#109), a retired spoof's (#100) or a replace screen (#110) on screen, or null for the roster. */
+  let card: SpoofCard | ReplaceView | RetiredCard | null = null;
   /** A line under the roster when a new order couldn't be saved, until one is. */
   const message = el('p', 'pharm-message');
   message.setAttribute('role', 'status');
@@ -146,10 +148,23 @@ export function createPharmScreen(options: PharmScreenOptions): Panel {
   }
 
   /**
-   * A spoof's card (#109), or with `replace`, its replace screen (#110); or
-   * the roster when the spoof isn't on the team, such as one replaced.
+   * A spoof's card (#109), or with `replace`, its replace screen (#110). A
+   * retired spoof's card is read-only (#100), and it has no replace screen.
+   * The roster for a spoof that was never on the team.
    */
   function renderCard(spoofId: string, replace = false): void {
+    if (isSaved && !replace && !team.spoofs.some((s) => s.id === spoofId)) {
+      const stats = loadStats();
+      const retired = stats.ok
+        ? retiredSpoofs(stats.stats, team).find((s) => s.id === spoofId)
+        : undefined;
+      if (retired) {
+        card = createRetiredCard(team, retired);
+        rows = [];
+        root.replaceChildren(card.element);
+        return;
+      }
+    }
     if (!isSaved || !team.spoofs.some((s) => s.id === spoofId)) {
       // A real navigation, without a history entry: the shell routes to the
       // roster, with the tab's intro back (#120 review).

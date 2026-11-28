@@ -1448,6 +1448,40 @@ describe("the team's Pharm (#106)", () => {
       for (const t of totals) expect(t).not.toHaveProperty('mark');
     });
   });
+
+  describe("a retired spoof's retirement (#100)", () => {
+    /** The Spoofs with a match played, and the first spoof with totals given `retired`. */
+    function withRetired(retired: unknown) {
+      const store = memoryStorage();
+      saveTeam(store, SPOOFS, { endDraft: true, joined: DAY });
+      recordMatch(store, PLAYED, DAY);
+      const record = raw(store) as { stats: { spoofs: Record<string, Record<string, unknown>> } };
+      const [id, first] = Object.entries(record.stats.spoofs)[0] ?? [];
+      if (!id || !first) throw new Error('setup');
+      first.retired = retired;
+      store.items.set(STORAGE_KEY, JSON.stringify(record));
+      return { store, id };
+    }
+
+    it('loads back as saved', () => {
+      const { store, id } = withRetired({ date: DAY, order: 2 });
+
+      const loaded = loadStats(store);
+      expect(loaded.ok && loaded.stats.spoofs[id]?.retired).toEqual({ date: DAY, order: 2 });
+    });
+
+    it.each([
+      ['a day that isn’t YYYY-MM-DD', { date: 'Nov 27', order: 1 }],
+      ['an order of 0', { date: DAY, order: 0 }],
+      ['an order that isn’t a whole number', { date: DAY, order: 1.5 }],
+      ['no order', { date: DAY }],
+      ['a day alone', DAY],
+    ])('can’t be read with %s', (_, retired) => {
+      const { store } = withRetired(retired);
+
+      expect(loadStats(store)).toEqual({ ok: false, problem: 'unreadable' });
+    });
+  });
 });
 
 describe('swapInProspect (#110)', () => {
@@ -1479,7 +1513,7 @@ describe('swapInProspect (#110)', () => {
       },
     };
 
-    const result = swapInProspect(counted, prospect.id, leaving.id);
+    const result = swapInProspect(counted, prospect.id, leaving.id, DAY);
 
     expect(result.ok).toBe(true);
     expect(writes).toBe(1);
@@ -1492,7 +1526,7 @@ describe('swapInProspect (#110)', () => {
     expect(after.ok && after.roster.prospectsDrawn).toBe(3);
   });
 
-  it('keeps the replaced spoof’s totals, with the name and mark it had when it left', () => {
+  it('retires the replaced spoof on the day: its totals keep the name and mark it had (#100)', () => {
     const { store, roster } = storeWithProspects(3);
     const leaving = SPOOFS.spoofs.find((sp) => {
       const stats = loadStats(store);
@@ -1504,13 +1538,14 @@ describe('swapInProspect (#110)', () => {
     saveTeam(store, changeMark(renameSpoof(SPOOFS, leaving.id, 'Gone Gus'), leaving.id, 'heart'));
     const before = loadStats(store);
 
-    swapInProspect(store, prospect.id, leaving.id);
+    swapInProspect(store, prospect.id, leaving.id, DAY);
 
     const stats = loadStats(store);
     expect(stats.ok && stats.stats.spoofs[leaving.id]).toEqual({
       ...(before.ok ? before.stats.spoofs[leaving.id] : {}),
       name: 'Gone Gus',
       mark: 'heart',
+      retired: { date: DAY, order: 1 },
     });
     expect(stats.ok && stats.stats.results).toEqual(before.ok && before.stats.results);
   });
@@ -1530,7 +1565,7 @@ describe('swapInProspect (#110)', () => {
     store.items.set(STORAGE_KEY, JSON.stringify(record));
     const before = loadStats(store);
 
-    expect(swapInProspect(store, prospect.id, leaving.id).ok).toBe(true);
+    expect(swapInProspect(store, prospect.id, leaving.id, DAY).ok).toBe(true);
 
     expect(loadStats(store)).toEqual(before);
   });
@@ -1540,7 +1575,7 @@ describe('swapInProspect (#110)', () => {
     const draft = startDraft({ name: 'Next', color: 'red', logo: '🐝' }, TEST_SEED);
     saveDraft(store, draft);
 
-    swapInProspect(store, roster.prospects[0]?.id ?? '', SPOOFS.spoofs[0]?.id ?? '');
+    swapInProspect(store, roster.prospects[0]?.id ?? '', SPOOFS.spoofs[0]?.id ?? '', DAY);
 
     expect(loadDraft(store)).toEqual(draft);
   });
@@ -1549,7 +1584,12 @@ describe('swapInProspect (#110)', () => {
     const { store, roster } = storeWithProspects(2);
     const before = store.items.get(STORAGE_KEY);
 
-    const result = swapInProspect(store, roster.prospects[0]?.id ?? '', SPOOFS.spoofs[0]?.id ?? '');
+    const result = swapInProspect(
+      store,
+      roster.prospects[0]?.id ?? '',
+      SPOOFS.spoofs[0]?.id ?? '',
+      DAY,
+    );
 
     expect(result).toEqual({ ok: false, problem: 'too-few' });
     expect(store.items.get(STORAGE_KEY)).toBe(before);
@@ -1562,7 +1602,12 @@ describe('swapInProspect (#110)', () => {
     saveMatchInProgress(store, matchRecord(match, { soFar: true }), DAY);
     const before = store.items.get(STORAGE_KEY);
 
-    const result = swapInProspect(store, roster.prospects[0]?.id ?? '', SPOOFS.spoofs[0]?.id ?? '');
+    const result = swapInProspect(
+      store,
+      roster.prospects[0]?.id ?? '',
+      SPOOFS.spoofs[0]?.id ?? '',
+      DAY,
+    );
 
     expect(result).toEqual({ ok: false, problem: 'match-in-progress' });
     expect(store.items.get(STORAGE_KEY)).toBe(before);
@@ -1570,11 +1615,11 @@ describe('swapInProspect (#110)', () => {
 
   it('refuses a prospect or spoof that isn’t there', () => {
     const { store, roster } = storeWithProspects(3);
-    expect(swapInProspect(store, 'x99', SPOOFS.spoofs[0]?.id ?? '')).toEqual({
+    expect(swapInProspect(store, 'x99', SPOOFS.spoofs[0]?.id ?? '', DAY)).toEqual({
       ok: false,
       problem: 'no-prospect',
     });
-    expect(swapInProspect(store, roster.prospects[0]?.id ?? '', 'z9')).toEqual({
+    expect(swapInProspect(store, roster.prospects[0]?.id ?? '', 'z9', DAY)).toEqual({
       ok: false,
       problem: 'no-spoof',
     });
@@ -1585,13 +1630,36 @@ describe('swapInProspect (#110)', () => {
     const text = store.items.get(STORAGE_KEY) ?? '';
     const full = fullStorage({ [STORAGE_KEY]: text });
 
-    const result = swapInProspect(full, roster.prospects[0]?.id ?? '', SPOOFS.spoofs[0]?.id ?? '');
+    const result = swapInProspect(
+      full,
+      roster.prospects[0]?.id ?? '',
+      SPOOFS.spoofs[0]?.id ?? '',
+      DAY,
+    );
 
     expect(result).toEqual({ ok: false, problem: 'full' });
     expect(full.getItem(STORAGE_KEY)).toBe(text);
   });
 
+  it('refuses a day that isn’t YYYY-MM-DD, changing nothing', () => {
+    const { store, roster } = storeWithProspects(3);
+    const before = store.items.get(STORAGE_KEY);
+
+    const result = swapInProspect(
+      store,
+      roster.prospects[0]?.id ?? '',
+      SPOOFS.spoofs[0]?.id ?? '',
+      'today',
+    );
+
+    expect(result).toEqual({ ok: false, problem: 'invalid' });
+    expect(store.items.get(STORAGE_KEY)).toBe(before);
+  });
+
   it('needs a saved team', () => {
-    expect(swapInProspect(memoryStorage(), 'x1', 'c1')).toEqual({ ok: false, problem: 'none' });
+    expect(swapInProspect(memoryStorage(), 'x1', 'c1', DAY)).toEqual({
+      ok: false,
+      problem: 'none',
+    });
   });
 });

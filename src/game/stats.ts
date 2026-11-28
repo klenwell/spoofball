@@ -51,6 +51,19 @@ export interface SpoofTotals {
    */
   readonly name?: string;
   readonly mark?: MarkName;
+  /** Set when it left the team (#100): replaced, or retired with it on a re-draft (#111). */
+  readonly retired?: Retirement;
+}
+
+/** When a spoof retired (#100). */
+export interface Retirement {
+  /** The day, as `YYYY-MM-DD`. */
+  readonly date: string;
+  /**
+   * Its place among the team's retirements, from 1: the higher, the more
+   * recent. A day alone can't order two retirements on the same day.
+   */
+  readonly order: number;
 }
 
 /** One match in the log. */
@@ -191,4 +204,78 @@ export function addMatch(
     spoofs,
     log: [logged, ...stats.log].slice(0, LOG_LENGTH),
   };
+}
+
+/** The spoof as it was when it left: its id, name and mark. */
+export interface Leaving {
+  readonly id: string;
+  readonly name: string;
+  readonly mark: MarkName;
+}
+
+/**
+ * The stats with these spoofs retired on `date` (#100): each keeps its
+ * totals, with its name and mark as it left. A spoof replaced retires alone;
+ * a re-draft (#111) retires the whole team at once. They're listed in the
+ * order given, so the first is ordered as the most recent. A spoof with no
+ * totals never played, so it has nothing to keep and is left out, as is one
+ * already retired.
+ */
+export function retireSpoofs(
+  stats: TeamStats,
+  leaving: readonly Leaving[],
+  date: string,
+): TeamStats {
+  const spoofs = { ...stats.spoofs };
+  let order = Math.max(0, ...Object.values(spoofs).map((t) => t.retired?.order ?? 0));
+  for (const spoof of [...leaving].reverse()) {
+    const totals = spoofs[spoof.id];
+    if (!totals || totals.retired) continue;
+    order += 1;
+    spoofs[spoof.id] = { ...totals, name: spoof.name, mark: spoof.mark, retired: { date, order } };
+  }
+  return { ...stats, spoofs };
+}
+
+/** A retired spoof's line on the Stats tab (#100). */
+export interface RetiredSpoof {
+  readonly id: string;
+  readonly name: string;
+  readonly mark: MarkName;
+  readonly totals: SpoofTotals;
+  /** Null for a spoof that left before retirements were saved. */
+  readonly retired: Retirement | null;
+}
+
+/** The name a retired spoof shows when its totals have none and the log doesn't hold it. */
+export const RETIRED_NAME = 'Retired spoof';
+/** The mark a retired spoof shows when its totals have none. */
+export const RETIRED_MARK: MarkName = 'dot';
+
+/**
+ * Your retired spoofs (#100): every spoof with totals that isn't on the team
+ * now, most recently retired first. One that left before retirements were
+ * saved (#110's swaps in development) comes last. Its name, if its totals
+ * have none (saved before #106), is its newest in the log, or
+ * `RETIRED_NAME`; its mark, `RETIRED_MARK`.
+ */
+export function retiredSpoofs(
+  stats: TeamStats,
+  team: { readonly spoofs: readonly { readonly id: string }[] },
+): RetiredSpoof[] {
+  const onTeam = new Set(team.spoofs.map((s) => s.id));
+  const retired: RetiredSpoof[] = [];
+  for (const [id, totals] of Object.entries(stats.spoofs)) {
+    if (onTeam.has(id)) continue;
+    const logged = stats.log.flatMap((m) => m.spoofs).find((s) => s.id === id);
+    retired.push({
+      id,
+      name: totals.name ?? logged?.name ?? RETIRED_NAME,
+      mark: totals.mark ?? RETIRED_MARK,
+      totals,
+      retired: totals.retired ?? null,
+    });
+  }
+  // Stable, so those with no retirement keep their saved order.
+  return retired.sort((a, b) => (b.retired?.order ?? 0) - (a.retired?.order ?? 0));
 }

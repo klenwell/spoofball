@@ -29,6 +29,16 @@ export function spoofLabel(spoof: {
   return label;
 }
 
+/**
+ * A retired spoof's name (#100). Its type isn't saved, so a screen reader
+ * hears that it's retired instead.
+ */
+export function retiredLabel(name: string): HTMLElement {
+  const label = el('span', 'spoof-name', name);
+  label.append(el('span', 'visually-hidden', ', retired spoof'));
+  return label;
+}
+
 /** A spoof's disc with its mark, `size` CSS px square, hidden from screen readers. */
 export function markDisc(
   mark: MarkName,

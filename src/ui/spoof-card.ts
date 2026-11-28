@@ -6,7 +6,7 @@ import {
   type SpoofRenameProblem,
 } from '../game/pharm';
 import { markNames, type MarkName } from '../game/spoof-types';
-import type { TeamStats } from '../game/stats';
+import type { SpoofTotals, TeamStats } from '../game/stats';
 import { MAX_SPOOF_NAME_LENGTH, type Team } from '../game/teams';
 import { startWarmUp, stepWarmUp, warmUpSeed, type WarmUp } from '../game/warm-up';
 import { STORAGE_PROBLEM_TEXT, type SaveResult } from '../storage/saved-team';
@@ -60,6 +60,23 @@ const RENAME_PROBLEM_TEXT: Readonly<Record<SpoofRenameProblem, string>> = {
 
 const LOCKED_TEXT = 'A match is in progress: finish it to rename this spoof or change its mark.';
 
+/** A spoof's outcomes as tiles, as on the Stats tab: shared with a retired spoof's card (#100). */
+export function outcomeTiles(totals: SpoofTotals | undefined): HTMLElement {
+  const line = spoofLineText(totals);
+  const tiles = el('dl', 'stats-tiles card-tiles');
+  for (const [label, value] of [
+    ['Matches', line.matches],
+    ['Scrums', line.scrums],
+    ['Pts / scrum', line.pointsPerScrum],
+    ['+/− / scrum', line.plusMinusPerScrum],
+  ] as const) {
+    const tile = el('div', 'stats-tile');
+    tile.append(el('dt', 'stats-tile-label', label), el('dd', 'stats-tile-value', value));
+    tiles.append(tile);
+  }
+  return tiles;
+}
+
 export function createSpoofCard(options: SpoofCardOptions): SpoofCard {
   const { spoofId, stats, locked, onChange } = options;
   let team = options.team;
@@ -88,18 +105,7 @@ export function createSpoofCard(options: SpoofCardOptions): SpoofCard {
   top.append(canvas, who);
 
   // --- Its outcomes, as on the Stats tab.
-  const line = spoofLineText(stats?.spoofs[spoofId]);
-  const tiles = el('dl', 'stats-tiles card-tiles');
-  for (const [label, value] of [
-    ['Matches', line.matches],
-    ['Scrums', line.scrums],
-    ['Pts / scrum', line.pointsPerScrum],
-    ['+/− / scrum', line.plusMinusPerScrum],
-  ] as const) {
-    const tile = el('div', 'stats-tile');
-    tile.append(el('dt', 'stats-tile-label', label), el('dd', 'stats-tile-value', value));
-    tiles.append(tile);
-  }
+  const tiles = outcomeTiles(stats?.spoofs[spoofId]);
 
   // --- Scouting: the combine's drill court, for this spoof.
   const scout = el('button', 'button button-primary card-scout', 'Scout: run drills');

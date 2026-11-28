@@ -1630,6 +1630,20 @@ a.button {
   flex: none;
 }
 
+/* Retired spoofs (#100): under their own heading, styled as the column headings, their discs faded. Their text keeps full contrast. */
+.spoof-lines-group th {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-line);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  text-align: left;
+}
+
+.spoof-lines-retired .spoof-lines-who canvas {
+  opacity: 0.4;
+}
+
 /* Room to spare from 30rem (480 px) up: the columns spread out. */
 @media (min-width: 30rem) {
   .spoof-lines-table td,
@@ -1996,6 +2010,12 @@ a.button {
   margin: 0;
   overflow-wrap: anywhere;
   font-size: var(--text-xl);
+}
+
+/* When a retired spoof left the team (#100). */
+.card-retired {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-muted);
 }
 
 /* Scout and Replace, side by side, wrapping on a phone. */
