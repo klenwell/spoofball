@@ -117,6 +117,8 @@ What a player gets: **manage the roster.**
 
 - **Epic 5, `pharm`:** a roster view and spoof cards showing outcomes, never skills. Scout a spoof with drills, replace one for a draft pick (from 3 prospects), or re-draft the whole team (Decision 2).
 
+  **Playable in `v0.4.0`** (#105): the Pharm tab shows your team, its record, your draft picks and your 5 spoofs, each warming up in its cell with its outcomes. Drag a spoof up or down, or use its arrows, to set your bench order for the next match. Tap a spoof for its card: run its drills, rename it, or change its mark. Each loss (not a forfeit) earns a draft pick: a prospect, drawn near your team's own level, that you can scout at once. With 3, you can replace a spoof with one of them, and the others go. A replaced spoof retires: it keeps its line on the Stats tab, under Retired, with a card of its own. Re-draft the team runs a full combine, after a warning: your team keeps its name, color, logo and join date, its 5 spoofs retire, and its record and picks start over. Skills stay hidden throughout. The decisions are in [design](../design.md#pharm-1).
+
 ### MVP (`v1.0.0`)
 
 What a player gets: **the finished MVP, polished and tested on phones.**

@@ -108,7 +108,8 @@ export function createSpoofCard(options: SpoofCardOptions): SpoofCard {
   const tiles = outcomeTiles(stats?.spoofs[spoofId]);
 
   // --- Scouting: the combine's drill court, for this spoof.
-  const scout = el('button', 'button button-primary card-scout', 'Scout: run drills');
+  // "Run Drills" (the owner, 2026-11-27, on #109; built in #112).
+  const scout = el('button', 'button button-primary card-scout', 'Run Drills');
   scout.type = 'button';
   scout.setAttribute('aria-expanded', 'false');
   const drills = createDrillCourt({
